@@ -1,0 +1,294 @@
+{
+  "name": "Job Search Automation - Public Template",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "deb32286-acac-4fef-888c-c2155b9b13c5",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://himalayas.app/jobs/api?limit=20",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "24924f9e-2410-4c1c-a663-a3e152eedbbf",
+      "name": "HTTP Request",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "jobs",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ],
+      "id": "650ef2d4-619d-4420-b11b-ad8ec4c06fd7",
+      "name": "Split Out"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Customize these preferences for your own search.\nconst config = {\n  keywords: ['automation', 'n8n', 'workflow', 'integration', 'ai engineer', 'ai specialist'],\n  country: 'Philippines',\n  utcOffset: 8,\n  maxAgeDays: 7,\n};\nconst now = Date.now() / 1000;\nconst seen = new Set();\nconst matches = [];\nfor (const [index, item] of $input.all().entries()) {\n  const job = item.json;\n  const title = typeof job.title === 'string' ? job.title.trim() : '';\n  const company = typeof job.companyName === 'string' ? job.companyName.trim() : '';\n  const guid = typeof job.guid === 'string' ? job.guid.trim() : '';\n  // Only use canonical provider URLs; never send arbitrary URLs from the feed.\n  if (!title || !company || !/^https:\\/\\/himalayas\\.app\\/companies\\/[^\\s]+\\/jobs\\/[^\\s]+$/.test(guid)) continue;\n  if (!config.keywords.some(k => k.trim() && title.toLowerCase().includes(k.toLowerCase().trim()))) continue;\n  const locations = job.locationRestrictions;\n  const zones = job.timezoneRestrictions;\n  if (!Array.isArray(locations) || !Array.isArray(zones)) continue;\n  if (locations.length && !locations.some(x => String(x).trim().toLowerCase() === config.country.toLowerCase())) continue;\n  if (zones.length && !zones.some(x => Number(x) === config.utcOffset)) continue;\n  const updated = job.pubDate;\n  const expiry = job.expiryDate;\n  if (!Number.isFinite(updated) || updated > now + 300 || updated < now - config.maxAgeDays * 86400) continue;\n  if (!Number.isFinite(expiry) || expiry <= now) continue;\n  if (seen.has(guid)) continue;\n  seen.add(guid);\n  const updatedAt = new Date(updated * 1000).toISOString();\n  const message = `New remote job\\n${title.slice(0, 300)}\\n${company.slice(0, 200)}\\nUpdated: ${updatedAt.slice(0,10)}\\nSource: Himalayas\\n${guid}`;\n  matches.push({json: {jobId: guid, title, company, url: guid, updatedAt, message}, pairedItem: {item: index}});\n}\nreturn matches.sort((a,b) => b.json.updatedAt.localeCompare(a.json.updatedAt));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "id": "c01b0f47-56bd-475f-b5c1-5e1d38ac523c",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SENT_JOBS_TABLE_ID",
+          "mode": "list"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "jobId",
+              "condition": "eq",
+              "keyValue": "={{ $json.jobId }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ],
+      "id": "58dc9306-42df-4aa5-a46c-31d8c12fa987",
+      "name": "If row does not exist"
+    },
+    {
+      "parameters": {
+        "maxItems": 5
+      },
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "94132e44-1ce5-4ac4-a15d-60fe322a9858",
+      "name": "Limit"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "REPLACE_WITH_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1440,
+        0
+      ],
+      "id": "f03827d2-2035-4316-a034-7ff7ae0eccb7",
+      "name": "Send Job Alert"
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_SENT_JOBS_TABLE_ID",
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "jobId": "={{ $(\"Limit\").item.json.jobId }}",
+            "title": "={{ $(\"Limit\").item.json.title }}",
+            "company": "={{ $(\"Limit\").item.json.company }}",
+            "url": "={{ $(\"Limit\").item.json.url }}",
+            "sentAt": "={{ $now.toISO() }}"
+          },
+          "schema": [
+            {
+              "id": "jobId",
+              "displayName": "jobId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "company",
+              "displayName": "company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "url",
+              "displayName": "url",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sentAt",
+              "displayName": "sentAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        0
+      ],
+      "id": "d3082f9e-30f4-4690-a4d0-9001483cf2a0",
+      "name": "record sent job"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Split Out",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If row does not exist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If row does not exist": {
+      "main": [
+        [
+          {
+            "node": "Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit": {
+      "main": [
+        [
+          {
+            "node": "Send Job Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Job Alert": {
+      "main": [
+        [
+          {
+            "node": "record sent job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Manila"
+  },
+  "pinData": {}
+}
